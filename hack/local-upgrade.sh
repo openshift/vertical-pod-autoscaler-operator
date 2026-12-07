@@ -22,6 +22,8 @@
 #                      together with PREVIOUS_OPERATOR.
 #   VPA_UPGRADE_EXPECTED_OPERATOR_IMAGE
 #                      Operator image the candidate CSV must run after upgrade.
+#                      Use the same form as the CSV (tag or @sha256 digest);
+#                      a tag never matches a digest.
 #   VPA_UPGRADE_TARGET_CSV
 #                      CSV name the upgrade must end on (default: any CSV other
 #                      than the previous one).

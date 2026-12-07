@@ -18,8 +18,9 @@ cluster.
 
 * It checks that exactly one CSV is `Succeeded` and that the operator runs
   that CSV's image. It records the CSV name and image.
-* It creates the namespace `vpa-upgrade-retained` and fails if it already
-  exists.
+* It fails if the namespace `vpa-upgrade-retained` already exists, or if the
+  `default` `VerticalPodAutoscalerController` already holds the test values.
+  Both checks run before anything is created. It then creates the namespace.
 * It sets non-default tuning values in the `default`
   `VerticalPodAutoscalerController` and waits until the operand deployments
   roll out with the matching args.
@@ -43,13 +44,16 @@ Nothing is cleaned up. The post phase needs these resources as they are.
   that name.
 * The operator deployment must be fully rolled out on the CSV's image, and
   that image must differ from the previous one. If
-  `VPA_UPGRADE_EXPECTED_OPERATOR_IMAGE` is set, it must also match that image
-  (compared by digest when one is present).
+  `VPA_UPGRADE_EXPECTED_OPERATOR_IMAGE` is set, it must also match that image:
+  either the exact same reference, or both references pinned by digest
+  (`@sha256:...`) with equal digests (registry and repository may differ).
+  A tag never matches a digest, so use the same form the candidate CSV uses.
 * All three operand deployments must be fully rolled out on the operator's
   `VPA_OPERAND_IMAGE` and still carry the configured args.
 * The controller CR, the namespace, the VPAs and the Deployments must have
-  the same UIDs and spec as before the upgrade. A fresh install would fail
-  this check.
+  the same UIDs as before the upgrade. A fresh install would fail this check.
+  The controller CR must still hold the test values, and the VPAs their
+  update mode and bounds. The Deployment specs are not compared.
 * The recommendations stored on the retained VPAs were written by the old
   recommender, so both retained VPAs get raised bounds, and the check waits
   for recommendations with the new values, which only the upgraded
@@ -139,12 +143,23 @@ controller configuration is left modified. To keep the test resources for
 debugging, set both `VPA_UPGRADE_SKIP_CLEANUP=true` and `SKIP_CLEANUP=true`;
 with only the first, the script's own cleanup still deletes them.
 
-You can also run the phases one at a time and do the upgrade by hand. Delete
-`vpa-upgrade-retained` before re-running the pre phase. If a pre phase failed
-after changing the controller configuration, also restore the
-`VerticalPodAutoscalerController` spec: the pre phase refuses to start while
-the controller still holds its test values, because it would otherwise save
-them as the original spec.
+You can also run the phases one at a time and do the upgrade by hand. To
+re-run the pre phase after it failed:
+
+1. If it failed after changing the controller configuration, first restore the
+   `VerticalPodAutoscalerController` spec. The original spec is saved under
+   `originalControllerSpec` in the `state.json` key of the ConfigMap
+   `vpa-upgrade-retained/vpa-upgrade-state`, and that is the only copy:
+
+   ```sh
+   oc get configmap -n vpa-upgrade-retained vpa-upgrade-state \
+     -o jsonpath='{.data.state\.json}' | jq .originalControllerSpec
+   ```
+
+   The pre phase refuses to start while the controller still holds its test
+   values, because it would otherwise save them as the original spec.
+2. Then delete `vpa-upgrade-retained`. This also deletes the saved spec.
+3. Re-run the pre phase.
 
 ```sh
 make e2e-upgrade-pre

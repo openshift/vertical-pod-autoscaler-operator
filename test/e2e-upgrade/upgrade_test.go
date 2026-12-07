@@ -59,20 +59,15 @@ var _ = Describe("VPA operator before the OLM upgrade", Ordered, Label(labelPre)
 	It("starts without leftovers from an earlier run", func() {
 		err := env.cl.Get(ctx, types.NamespacedName{Name: env.retainedNamespace}, &corev1.Namespace{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue(),
-			"namespace %s already exists; delete it before running the pre-upgrade phase", env.retainedNamespace)
+			"namespace %s already exists. If an earlier pre phase changed the %q VerticalPodAutoscalerController, "+
+				"first restore its spec from .originalControllerSpec in ConfigMap %s/%s (the only saved copy), "+
+				"then delete the namespace; see docs/upgrade-testing.md",
+			env.retainedNamespace, controllerName, env.retainedNamespace, stateConfigMap)
 	})
 
-	It("creates the retained namespace and state", func() {
-		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
-			Name:   env.retainedNamespace,
-			Labels: map[string]string{testLabelKey: "retained"},
-		}}
-		Expect(env.cl.Create(ctx, ns)).To(Succeed(), "create namespace")
-		st.NamespaceUID = ns.UID
-		env.saveState(ctx, st)
-	})
-
-	It("applies the controller configuration and rolls it out to the operands", func() {
+	// Run this before the retained namespace is created, so a refused run
+	// leaves nothing behind that the leftovers check would trip over.
+	It("starts with the controller not holding the test values", func() {
 		Eventually(func() error {
 			_, err := env.getController(ctx)
 			return err
@@ -89,6 +84,21 @@ var _ = Describe("VPA operator before the OLM upgrade", Ordered, Label(labelPre)
 		Expect(InterceptGomegaFailure(func() { expectControllerSpec(Default, controller.Spec) })).To(HaveOccurred(),
 			"VerticalPodAutoscalerController %q already holds the test values from an earlier run; "+
 				"restore its original spec before re-running the pre-upgrade phase", controllerName)
+	})
+
+	It("creates the retained namespace and state", func() {
+		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+			Name:   env.retainedNamespace,
+			Labels: map[string]string{testLabelKey: "retained"},
+		}}
+		Expect(env.cl.Create(ctx, ns)).To(Succeed(), "create namespace")
+		st.NamespaceUID = ns.UID
+		env.saveState(ctx, st)
+	})
+
+	It("applies the controller configuration and rolls it out to the operands", func() {
+		controller, err := env.getController(ctx)
+		Expect(err).NotTo(HaveOccurred())
 		st.OriginalControllerSpec = controller.Spec.DeepCopy()
 		st.ControllerUID = controller.UID
 		env.saveState(ctx, st)
@@ -162,15 +172,29 @@ var _ = Describe("VPA operator after the OLM upgrade", Ordered, Label(labelPost)
 		// Restore the controller configuration first: it is quick and is what
 		// the broader e2e suites that run after this phase depend on. Then
 		// wait until the operands run with the restored args.
+		restoreFailed := false
 		if st != nil && st.OriginalControllerSpec != nil {
 			if err := env.restoreController(ctx, st.OriginalControllerSpec); err != nil {
 				note(err)
+				restoreFailed = true
 			} else {
 				note(InterceptGomegaFailure(func() { env.waitForOperands(ctx, st.OriginalControllerSpec) }))
 			}
 		}
 		note(env.deleteNamespace(ctx, newNS))
-		note(env.deleteNamespace(ctx, env.retainedNamespace))
+		// The state ConfigMap in the retained namespace holds the only copy of
+		// the original controller spec. Keep the namespace unless the
+		// controller was restored from it.
+		switch {
+		case st == nil:
+			note(errors.New("pre-upgrade state was not loaded; keeping namespace " + env.retainedNamespace +
+				" so the saved controller spec is not lost"))
+		case restoreFailed:
+			note(errors.New("controller spec was not restored; keeping namespace " + env.retainedNamespace +
+				" so the saved controller spec is not lost"))
+		default:
+			note(env.deleteNamespace(ctx, env.retainedNamespace))
+		}
 		Expect(errors.Join(errs...)).NotTo(HaveOccurred(), "post-upgrade cleanup")
 	})
 
