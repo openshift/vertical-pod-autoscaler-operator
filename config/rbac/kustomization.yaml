@@ -19,3 +19,9 @@ resources:
 - metrics_auth_role.yaml
 - metrics_auth_role_binding.yaml
 - metrics_reader_role.yaml
+
+# Aggregated roles that let namespace admin, edit and view users work with
+# VerticalPodAutoscaler objects in their own namespaces, independent of OLM's
+# role aggregation for provided APIs.
+- verticalpodautoscalers_admin_edit_role.yaml
+- verticalpodautoscalers_view_role.yaml
