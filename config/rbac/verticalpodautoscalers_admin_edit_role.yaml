@@ -1,0 +1,34 @@
+# Grants namespace admin and edit users access to manage VerticalPodAutoscaler
+# objects in their own namespaces. Shipped with the operator so this access does
+# not depend on OLM's role aggregation for provided APIs, which cluster admins
+# can disable (OLMConfig spec.features.roleAggregation.disable).
+# VerticalPodAutoscalerCheckpoints are recommender state, so they are read-only.
+# VerticalPodAutoscalerController is operator configuration and is not included.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: verticalpodautoscalers-admin-edit
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+rules:
+- apiGroups:
+  - autoscaling.k8s.io
+  resources:
+  - verticalpodautoscalers
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - autoscaling.k8s.io
+  resources:
+  - verticalpodautoscalercheckpoints
+  verbs:
+  - get
+  - list
+  - watch

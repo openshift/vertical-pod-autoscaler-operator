@@ -1,0 +1,20 @@
+# Grants namespace view users read access to VerticalPodAutoscaler objects in
+# their own namespaces. Shipped with the operator so this access does not depend
+# on OLM's role aggregation for provided APIs, which cluster admins can disable
+# (OLMConfig spec.features.roleAggregation.disable).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: verticalpodautoscalers-view
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+- apiGroups:
+  - autoscaling.k8s.io
+  resources:
+  - verticalpodautoscalers
+  - verticalpodautoscalercheckpoints
+  verbs:
+  - get
+  - list
+  - watch

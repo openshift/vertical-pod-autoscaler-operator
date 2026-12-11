@@ -1,0 +1,18 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  creationTimestamp: null
+  labels:
+    app.kubernetes.io/name: vertical-pod-autoscaler-operator
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+  name: verticalpodautoscalers-view
+rules:
+- apiGroups:
+  - autoscaling.k8s.io
+  resources:
+  - verticalpodautoscalers
+  - verticalpodautoscalercheckpoints
+  verbs:
+  - get
+  - list
+  - watch
