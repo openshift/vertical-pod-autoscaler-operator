@@ -94,6 +94,12 @@ without mutation fails the check immediately.
 
 ## Artifacts
 
+After every rollout the suite waits for (operator, operands and test
+workloads), it logs a `WARNING:` line for each live container that has
+restarted, with its pod, restart count and last termination reason. This
+tells a clean rollout apart from one that recovered after a crash, and never
+fails the check. Pods that were already replaced are not seen.
+
 All output goes under `$ARTIFACT_DIR` (default `/tmp/workdir`). Each phase
 directory holds:
 

@@ -325,7 +325,35 @@ func (e *testEnv) waitForRollout(ctx context.Context, ns, name string) *appsv1.D
 				"%s: pod %s runs a stale image", name, p.Name)
 		}
 	}, rolloutTimeout, pollInterval).Should(Succeed())
+	e.warnOnRestarts(ctx, dep)
 	return dep
+}
+
+// warnOnRestarts logs a warning for every container of the deployment's live
+// pods that has restarted, so a rollout that recovered from a crash can be
+// told apart from a clean one. It never fails the test. Pods that were
+// already replaced are not seen.
+func (e *testEnv) warnOnRestarts(ctx context.Context, dep *appsv1.Deployment) {
+	pods, err := e.livePods(ctx, dep.Namespace, dep.Spec.Selector.MatchLabels)
+	if err != nil {
+		GinkgoWriter.Printf("WARNING: cannot check restarts for %s/%s: %v\n", dep.Namespace, dep.Name, err)
+		return
+	}
+	for _, p := range pods {
+		for _, statuses := range [][]corev1.ContainerStatus{p.Status.InitContainerStatuses, p.Status.ContainerStatuses} {
+			for _, s := range statuses {
+				if s.RestartCount == 0 {
+					continue
+				}
+				reason := "unknown"
+				if t := s.LastTerminationState.Terminated; t != nil && t.Reason != "" {
+					reason = fmt.Sprintf("%s (exit code %d)", t.Reason, t.ExitCode)
+				}
+				GinkgoWriter.Printf("WARNING: pod %s/%s container %s restarted %d times; last termination reason: %s\n",
+					p.Namespace, p.Name, s.Name, s.RestartCount, reason)
+			}
+		}
+	}
 }
 
 func operandImage(operator *appsv1.Deployment) string {
