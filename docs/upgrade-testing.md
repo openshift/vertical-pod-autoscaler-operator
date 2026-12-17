@@ -32,8 +32,11 @@ cluster.
     replacement pods (`vpaUpdates` annotation).
 * It runs `initial-workload`, a Deployment with an `Initial`-mode VPA. After a
   recommendation exists, a new pod must be created with mutated requests.
-* It stores UIDs, the original controller spec and the previous CSV and image
-  in the ConfigMap `vpa-upgrade-retained/vpa-upgrade-state`.
+* It waits until the recommender has written a
+  `VerticalPodAutoscalerCheckpoint` with usage samples for both VPAs.
+* It stores UIDs, the checkpoints' `firstSampleStart`, the original controller
+  spec and the previous CSV and image in the ConfigMap
+  `vpa-upgrade-retained/vpa-upgrade-state`.
 
 Nothing is cleaned up. The post phase needs these resources as they are.
 
@@ -54,6 +57,12 @@ Nothing is cleaned up. The post phase needs these resources as they are.
   the same UIDs as before the upgrade. A fresh install would fail this check.
   The controller CR must still hold the test values, and the VPAs their
   update mode and bounds. The Deployment specs are not compared.
+* The VPA checkpoints must have the same UIDs as before the upgrade, and the
+  upgraded recommender must write them (`lastUpdateTime` after its pod was
+  created). Their `firstSampleStart` must be unchanged, which shows the
+  upgraded recommender restored the usage history instead of starting over.
+  The rest of a checkpoint is rewritten on every recommender loop, so it is
+  not compared.
 * The recommendations stored on the retained VPAs were written by the old
   recommender, so both retained VPAs get raised bounds, and the check waits
   for recommendations with the new values, which only the upgraded

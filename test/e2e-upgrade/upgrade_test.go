@@ -132,6 +132,11 @@ var _ = Describe("VPA operator before the OLM upgrade", Ordered, Label(labelPre)
 		env.verifyAdmissionOnNewPod(ctx, dep, preUpgradeBounds.resources())
 	})
 
+	It("writes checkpoints with usage history for the retained VPAs", func() {
+		st.Checkpoints = env.waitForCheckpoints(ctx, env.retainedNamespace, recreateWorkload, initialWorkload)
+		env.saveState(ctx, st)
+	})
+
 	It("records that the pre-upgrade phase completed", func() {
 		st.Completed = true
 		env.saveState(ctx, st)
@@ -256,6 +261,10 @@ var _ = Describe("VPA operator after the OLM upgrade", Ordered, Label(labelPost)
 			Expect(dep.UID).To(Equal(st.Workloads[name]), "workload %s was recreated", name)
 			retain[name] = dep
 		}
+	})
+
+	It("retained the VPA checkpoints and their usage history", func() {
+		env.verifyCheckpointsRetained(ctx, env.retainedNamespace, st.Checkpoints)
 	})
 
 	// The recommendations stored on the retained VPAs were written by the old

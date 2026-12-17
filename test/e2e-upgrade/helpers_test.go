@@ -73,9 +73,12 @@ const (
 )
 
 var (
-	vpaGVK     = schema.GroupVersionKind{Group: "autoscaling.k8s.io", Version: "v1", Kind: "VerticalPodAutoscaler"}
-	csvGVK     = schema.GroupVersionKind{Group: olmGroup, Version: olmV1Alpha1, Kind: "ClusterServiceVersion"}
-	olmListGVK = []schema.GroupVersionKind{
+	vpaGVK = schema.GroupVersionKind{Group: "autoscaling.k8s.io", Version: "v1", Kind: "VerticalPodAutoscaler"}
+	// checkpointListGVK lists VerticalPodAutoscalerCheckpoints, where the
+	// recommender stores each VPA's usage history.
+	checkpointListGVK = vpaGVK.GroupVersion().WithKind("VerticalPodAutoscalerCheckpointList")
+	csvGVK            = schema.GroupVersionKind{Group: olmGroup, Version: olmV1Alpha1, Kind: "ClusterServiceVersion"}
+	olmListGVK        = []schema.GroupVersionKind{
 		{Group: olmGroup, Version: olmV1Alpha1, Kind: "ClusterServiceVersionList"},
 		{Group: olmGroup, Version: olmV1Alpha1, Kind: "SubscriptionList"},
 		{Group: olmGroup, Version: olmV1Alpha1, Kind: "InstallPlanList"},
@@ -179,6 +182,9 @@ type upgradeState struct {
 	NamespaceUID           types.UID                                          `json:"namespaceUID"`
 	VPAs                   map[string]types.UID                               `json:"vpas"`
 	Workloads              map[string]types.UID                               `json:"workloads"`
+	// Checkpoints maps each retained VerticalPodAutoscalerCheckpoint name to
+	// what the post phase compares.
+	Checkpoints map[string]checkpointRecord `json:"checkpoints"`
 	// Completed is set by the last step of the pre phase. The post phase
 	// refuses to run without it, so a pre phase that failed partway (after
 	// some state was already saved) cannot pass for a validated baseline.
@@ -532,6 +538,126 @@ func (e *testEnv) getVPA(ctx context.Context, ns, name string) (*unstructured.Un
 	u.SetGroupVersionKind(vpaGVK)
 	err := e.cl.Get(ctx, types.NamespacedName{Name: name, Namespace: ns}, u)
 	return u, err
+}
+
+// checkpointRecord is what the pre phase saves about one
+// VerticalPodAutoscalerCheckpoint for the post phase.
+type checkpointRecord struct {
+	VPA string    `json:"vpa"`
+	UID types.UID `json:"uid"`
+	// FirstSampleStart is the start of the oldest usage sample in the
+	// history. The recommender only ever moves it earlier, so a later value
+	// after the upgrade means the history was reset.
+	FirstSampleStart string `json:"firstSampleStart"`
+}
+
+// checkpointsFor lists the namespace's VerticalPodAutoscalerCheckpoints that
+// belong to the named VPAs, keyed by checkpoint name.
+func (e *testEnv) checkpointsFor(ctx context.Context, ns string, vpas ...string) (map[string]unstructured.Unstructured, error) {
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(checkpointListGVK)
+	if err := e.cl.List(ctx, list, client.InNamespace(ns)); err != nil {
+		return nil, err
+	}
+	want := sets.New(vpas...)
+	out := map[string]unstructured.Unstructured{}
+	for _, cp := range list.Items {
+		if vpa, _, _ := unstructured.NestedString(cp.Object, "spec", "vpaObjectName"); want.Has(vpa) {
+			out[cp.GetName()] = cp
+		}
+	}
+	return out, nil
+}
+
+// waitForCheckpoints waits until the recommender has written a checkpoint
+// holding usage samples for each named VPA, and returns what the post phase
+// compares.
+func (e *testEnv) waitForCheckpoints(ctx context.Context, ns string, vpas ...string) map[string]checkpointRecord {
+	GinkgoHelper()
+	By(fmt.Sprintf("waiting for the recommender to write checkpoints for the VPAs in %s", ns))
+	var out map[string]checkpointRecord
+	Eventually(func(g Gomega) {
+		cps, err := e.checkpointsFor(ctx, ns, vpas...)
+		g.Expect(err).NotTo(HaveOccurred(), "list checkpoints")
+		out = map[string]checkpointRecord{}
+		covered := sets.New[string]()
+		for name, cp := range cps {
+			vpa, _, _ := unstructured.NestedString(cp.Object, "spec", "vpaObjectName")
+			first, _, _ := unstructured.NestedString(cp.Object, "status", "firstSampleStart")
+			samples, _, _ := unstructured.NestedInt64(cp.Object, "status", "totalSamplesCount")
+			g.Expect(first).NotTo(BeEmpty(), "checkpoint %s has no firstSampleStart yet", name)
+			g.Expect(samples).To(BeNumerically(">", 0), "checkpoint %s has no samples yet", name)
+			out[name] = checkpointRecord{VPA: vpa, UID: cp.GetUID(), FirstSampleStart: first}
+			covered.Insert(vpa)
+		}
+		g.Expect(sets.List(sets.New(vpas...).Difference(covered))).To(BeEmpty(), "VPAs without a checkpoint")
+	}, vpaTimeout, pollInterval).Should(Succeed())
+	return out
+}
+
+// recommenderStartTime returns when the newest live recommender pod was
+// created, in API server time.
+func (e *testEnv) recommenderStartTime(ctx context.Context) time.Time {
+	GinkgoHelper()
+	dep, err := e.getDeployment(ctx, e.operatorNamespace, recommenderDeployment)
+	Expect(err).NotTo(HaveOccurred(), "get %s", recommenderDeployment)
+	pods, err := e.livePods(ctx, e.operatorNamespace, dep.Spec.Selector.MatchLabels)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(pods).NotTo(BeEmpty(), "no live %s pods", recommenderDeployment)
+	var newest time.Time
+	for _, p := range pods {
+		if t := p.CreationTimestamp.Time; t.After(newest) {
+			newest = t
+		}
+	}
+	return newest
+}
+
+// verifyCheckpointsRetained checks that every checkpoint saved before the
+// upgrade still exists as the same object, that the upgraded recommender
+// writes it, and that the usage history in it was not reset. The contents
+// are rewritten on every recommender loop, so they are expected to change.
+func (e *testEnv) verifyCheckpointsRetained(ctx context.Context, ns string, want map[string]checkpointRecord) {
+	GinkgoHelper()
+	Expect(want).NotTo(BeEmpty(), "the pre-upgrade phase saved no checkpoints")
+	vpas := sets.New[string]()
+	for _, r := range want {
+		vpas.Insert(r.VPA)
+	}
+	expectSameObjects := func(g Gomega, cps map[string]unstructured.Unstructured) {
+		for name, r := range want {
+			cp, ok := cps[name]
+			g.Expect(ok).To(BeTrue(), "checkpoint %s of VPA %s was deleted", name, r.VPA)
+			g.Expect(cp.GetUID()).To(Equal(r.UID), "checkpoint %s of VPA %s was recreated", name, r.VPA)
+		}
+	}
+
+	cps, err := e.checkpointsFor(ctx, ns, sets.List(vpas)...)
+	Expect(err).NotTo(HaveOccurred(), "list checkpoints")
+	expectSameObjects(Default, cps)
+
+	started := e.recommenderStartTime(ctx)
+	By(fmt.Sprintf("waiting for the upgraded recommender (pod created %s) to write the retained checkpoints",
+		started.Format(time.RFC3339)))
+	Eventually(func(g Gomega) {
+		cps, err = e.checkpointsFor(ctx, ns, sets.List(vpas)...)
+		g.Expect(err).NotTo(HaveOccurred(), "list checkpoints")
+		for name := range want {
+			raw, _, _ := unstructured.NestedString(cps[name].Object, "status", "lastUpdateTime")
+			last, err := time.Parse(time.RFC3339, raw)
+			g.Expect(err).NotTo(HaveOccurred(), "checkpoint %s lastUpdateTime %q", name, raw)
+			g.Expect(last.After(started)).To(BeTrue(),
+				"checkpoint %s last written %s, before the upgraded recommender started", name, raw)
+		}
+	}, vpaTimeout, pollInterval).Should(Succeed())
+
+	// Check the checkpoints as the upgraded recommender wrote them.
+	expectSameObjects(Default, cps)
+	for name, r := range want {
+		first, _, _ := unstructured.NestedString(cps[name].Object, "status", "firstSampleStart")
+		Expect(first).To(Equal(r.FirstSampleStart),
+			"checkpoint %s of VPA %s: firstSampleStart changed, so the usage history was reset", name, r.VPA)
+	}
 }
 
 // setVPABounds updates the pinned minAllowed/maxAllowed of an existing VPA.
@@ -957,6 +1083,11 @@ func (e *testEnv) collectDiagnostics(ctx context.Context, phase string, namespac
 		vpas.SetGroupVersionKind(vpaGVK.GroupVersion().WithKind("VerticalPodAutoscalerList"))
 		if err := e.cl.List(ctx, vpas, client.InNamespace(ns)); err == nil {
 			writeYAML(dir, prefix+"verticalpodautoscalers.yaml", vpas)
+		}
+		checkpoints := &unstructured.UnstructuredList{}
+		checkpoints.SetGroupVersionKind(checkpointListGVK)
+		if err := e.cl.List(ctx, checkpoints, client.InNamespace(ns)); err == nil {
+			writeYAML(dir, prefix+"verticalpodautoscalercheckpoints.yaml", checkpoints)
 		}
 		if ns == e.operatorNamespace {
 			e.collectLogs(ctx, dir, ns, pods.Items)
