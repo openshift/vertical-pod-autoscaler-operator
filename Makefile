@@ -204,6 +204,22 @@ e2e-olm-ci: test-e2e
 .PHONY: e2e-olm-local
 e2e-olm-local: full-olm-deploy test-e2e
 
+## Functional OLM upgrade checks (test/e2e-upgrade). Run e2e-upgrade-pre against the previous operator version
+## installed by OLM, upgrade the operator with OLM, then run e2e-upgrade-post. The pre phase leaves its resources
+## in place for the post phase; the post phase cleans them up. See docs/upgrade-testing.md.
+.PHONY: e2e-upgrade-pre
+e2e-upgrade-pre: ## Run the pre-upgrade functional checks. Requires the previous operator version installed with OLM.
+	hack/e2e.sh $(shell which oc) upgrade-pre
+
+.PHONY: e2e-upgrade-post
+e2e-upgrade-post: ## Run the post-upgrade functional checks. Requires e2e-upgrade-pre and an OLM upgrade to have run.
+	hack/e2e.sh $(shell which oc) upgrade-post
+
+## Requires PREVIOUS_BUNDLE, OO_BUNDLE and KUBECONFIG. See hack/local-upgrade.sh for optional variables.
+.PHONY: e2e-upgrade-local
+e2e-upgrade-local: operator-sdk ## Run install -> pre-check -> OLM upgrade -> post-check -> e2e locally.
+	OPERATOR_SDK=$(OPERATOR_SDK) hack/local-upgrade.sh
+
 ##@ Build
 
 .PHONY: build
