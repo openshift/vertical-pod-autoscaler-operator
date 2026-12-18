@@ -15,6 +15,7 @@ function print_help {
   echo "  - admission-controller Test VPA admission controller component"
   echo "  - actuation            Test VPA actuation"
   echo "  - full-vpa             Test full VPA stack (default)"
+  echo "  - role-aggregation     Test namespace user access to VerticalPodAutoscaler objects"
 }
 
 namespace="openshift-vertical-pod-autoscaler"
@@ -29,7 +30,7 @@ KUBECTL=$1
 SUITE=${2:-full-vpa}
 
 case ${SUITE} in
-  recommender|updater|admission-controller|actuation|full-vpa)
+  recommender|updater|admission-controller|actuation|full-vpa|role-aggregation)
     ;;
   *)
     echo "ERROR: Invalid suite '${SUITE}'"
@@ -51,6 +52,14 @@ function cleanup() {
   elif [ "${SUITE}" != "full-vpa" ]; then
     ${KUBECTL} scale --replicas=1 deployment/vertical-pod-autoscaler-operator -n "${namespace}"
   fi
+}
+
+function run_role_aggregation_tests() {
+  echo "Running namespace user RBAC e2e tests..."
+  mkdir -p "${REPORT_DIR}/role_aggregation_artifacts"
+  go test -mod=vendor ./test/e2e/... -v \
+    -test.timeout=10m \
+    -run 'TestNamespaceUserAccess'
 }
 
 function run_upstream_vpa_tests() {
@@ -222,6 +231,25 @@ function verify_operator_version() {
   echo "Operator version is valid: ${version_string}"
   return 0
 }
+
+# The role-aggregation suite runs tests in this repo and does not need the upstream autoscaler repo
+if [ "${SUITE}" == "role-aggregation" ]; then
+  echo ""
+  echo "==============================="
+  echo "Running Namespace User RBAC E2E Tests"
+  echo "==============================="
+
+  if ! run_role_aggregation_tests; then
+    echo "ERROR: Namespace user RBAC e2e tests failed"
+    exit 1
+  fi
+
+  echo ""
+  echo "==============================="
+  echo "All tests completed successfully!"
+  echo "==============================="
+  exit 0
+fi
 
 # Setup autoscaler repository
 AUTOSCALER_PKG="github.com/openshift/kubernetes-autoscaler"
