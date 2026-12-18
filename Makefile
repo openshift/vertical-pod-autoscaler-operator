@@ -174,6 +174,11 @@ test-e2e:
 e2e-ci: KUBECTL=$(shell which oc) ## Run e2e tests in CI.
 e2e-ci: deploy test-e2e
 
+.PHONY: role-aggregation-e2e ## Run namespace user RBAC e2e tests. Assumes a running OpenShift cluster (KUBECONFIG set).
+role-aggregation-e2e: KUBECTL=$(shell which oc)
+role-aggregation-e2e:
+	hack/e2e.sh ${KUBECTL} role-aggregation
+
 ## Run e2e tests locally. Assumes a running Kubernetes cluster (KUBECONFIG set), and the operator is deployed.
 .PHONY: e2e-local
 e2e-local: docker-build docker-push
@@ -182,7 +187,7 @@ e2e-local: deploy test-e2e
 ## Requires prior steps that are not reflected in this Makefile, but are present in ci-operator config. You should not run this locally on its own.
 .PHONY: e2e-olm-ci
 e2e-olm-ci: KUBECTL=$(shell which oc) ## Run e2e tests with OLM in CI.
-e2e-olm-ci: test-e2e
+e2e-olm-ci: test-e2e role-aggregation-e2e
 
 ## Requires the following environment variables to be set:
 ## - KUBECONFIG: The path to the kubeconfig file.
