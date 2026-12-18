@@ -13,6 +13,7 @@ resources:
 - install/deploy/04_vpacontroller.yaml
 - install/deploy/05_vpa-crd.yaml
 - install/deploy/06_vpacheckpoint-crd.yaml
+- install/deploy/07_vpa-aggregated-rbac.yaml
 
 generatorOptions:
   disableNameSuffixHash: true
