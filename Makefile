@@ -137,11 +137,19 @@ check-pkg:
 
 .PHONY: test
 test: ## Run unit tests
-	$(DOCKER_CMD) go test -race -cover ./...
+	$(DOCKER_CMD) go test -race -cover $$(go list ./... | grep -v /e2e)
 
 .PHONY: test-e2e
 test-e2e: ## Run e2e tests
 	hack/e2e.sh ${KUBECTL}
+
+.PHONY: role-aggregation-e2e ## Run namespace user RBAC e2e tests. Assumes a running cluster (KUBECONFIG set).
+role-aggregation-e2e:
+	# This branch's hack/e2e.sh is the legacy script, which takes no suite argument
+	# and has no suite dispatch, so run the test directly.
+	go test -mod=vendor ./test/e2e/... -v \
+		-test.timeout=10m \
+		-run TestNamespaceUserAccess
 
 .PHONY: lint
 lint: ## Go lint your code
@@ -193,7 +201,7 @@ e2e-local: dev-image dev-push deploy test-e2e
 
 e2e-olm-ci: DEPLOY_MODE := ci
 e2e-olm-ci: KUBECTL=$(shell which oc)
-e2e-olm-ci: deploy-olm-ci test-e2e
+e2e-olm-ci: deploy-olm-ci test-e2e role-aggregation-e2e
 
 e2e-ci: DEPLOY_MODE := ci
 e2e-ci: KUBECTL=$(shell which oc)
