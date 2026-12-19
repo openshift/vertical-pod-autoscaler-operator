@@ -98,4 +98,4 @@ require (
 
 replace k8s.io/apiextensions-apiserver v0.0.0-20190315093550-53c4693659ed => github.com/openshift/kubernetes-apiextensions-apiserver v0.0.0-20190315093550-53c4693659ed
 
-replace golang.org/x/net => github.com/openshift-sustaining/net v0.35.0-sec.4
+replace golang.org/x/net => github.com/redhat-chai-bot/openshift-sustaining_net v0.35.0-sec.5
